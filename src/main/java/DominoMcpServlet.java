@@ -1292,11 +1292,7 @@ public class DominoMcpServlet extends HttpServlet {
                 return true;
             }
         }
-        // NotesAgentClient verpackt Lese-/Verbindungs-Timeouts ohne 'cause'
-        // in einer NotesAgentException (Nachricht "Timeout after ...").
-        return e instanceof NotesAgentException
-                && e.getMessage() != null
-                && e.getMessage().startsWith("Timeout after ");
+        return false;
     }
 
     private void writeJson(HttpServletResponse resp, JsonNode node) throws IOException {

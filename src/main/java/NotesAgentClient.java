@@ -368,7 +368,7 @@ public class NotesAgentClient {
             os.write(payload.getBytes(StandardCharsets.UTF_8));
         } catch (SocketTimeoutException e) {
             throw new NotesAgentException(
-                    "Timeout after " + (timeoutMs / 1000) + "s on agent call: " + url, 0);
+                    "Timeout after " + (timeoutMs / 1000) + "s on agent call: " + url, 0, e);
         } catch (ConnectException e) {
             throw new NotesAgentException("Agent unreachable (connection refused): " + url, 0);
         } catch (UnknownHostException e) {
@@ -380,7 +380,7 @@ public class NotesAgentClient {
             status = con.getResponseCode();
         } catch (SocketTimeoutException e) {
             throw new NotesAgentException(
-                    "Timeout after " + (timeoutMs / 1000) + "s on agent call: " + url, 0);
+                    "Timeout after " + (timeoutMs / 1000) + "s on agent call: " + url, 0, e);
         } catch (ConnectException e) {
             throw new NotesAgentException("Agent unreachable (connection refused): " + url, 0);
         } catch (UnknownHostException e) {

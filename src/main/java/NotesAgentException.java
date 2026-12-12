@@ -19,6 +19,12 @@ public class NotesAgentException extends IOException {
         this.httpStatus = httpStatus;
     }
 
+    /** Wie {@link #NotesAgentException(String, int)}, mit Ursache (z. B. Timeout). */
+    public NotesAgentException(String message, int httpStatus, Throwable cause) {
+        super(message, cause);
+        this.httpStatus = httpStatus;
+    }
+
     public int getHttpStatus() {
         return httpStatus;
     }
