@@ -98,7 +98,7 @@ class DominoMcpServletTest {
                 }
                 return AgentStub.Response.ok(
                         "{\"status\":\"error\",\"code\":\"RESOURCE_NOT_FOUND\","
-                        + "\"message\":\"Ressource nicht gefunden\"}");
+                        + "\"message\":\"Resource not found: " + uri + "\"}");
             }
             if ("promptlist".equals(op)) {
                 return AgentStub.Response.ok(
@@ -470,58 +470,54 @@ class DominoMcpServletTest {
                 + "\"params\":{\"uri\":\"nope://keine\"},\"id\":103}";
         Resp r = post(mcpUrl, body);
         assertEquals(200, r.status);
+        // v2.5.0: Die URI geht direkt an den Agent (kein Whitelist-Gate);
+        // sein RESOURCE_NOT_FOUND wird als logischer Fehler durchgereicht.
+        assertEquals("nope://keine", agentStub.lastBody.get("uri").asText());
         JsonNode error = parse(r).get("error");
         assertEquals(-32602, error.get("code").asInt());
-        assertTrue(error.get("message").asText().contains("Unknown resource"));
+        assertEquals("Agent error", error.get("message").asText());
+        assertTrue(error.get("data").asText().contains("Resource not found: nope://keine"));
     }
 
     /**
-     * v2.3.0: Eine URI, die nicht gelistet ist, aber in einer vorherigen
-     * resources/read-Antwort als {@code resource_link}-Content-Item
-     * referenziert wurde, darf gelesen werden (Hub-Ressource schaltet
-     * ausgeblendete Ressourcen frei). Beliebige andere URIs bleiben mit
-     * -32602 abgewiesen. v2.4.0: Das {@code resource_link}-Item selbst
-     * wird dem Client nicht mitgeschickt (Filter), der Unlock bleibt.
-     * Läuft auf einer frischen Servlet (frische Registry),
-     * weil der reslist-Cache der geteilten Servlet sonst die frische
-     * Agent-Handler-Antwort verdecken würde.
+     * v2.5.0: Eine URI, die in der reslist nicht gelistet ist und auch
+     * nie per {@code resource_link} referenziert wurde (kein Hub-Read),
+     * geht trotzdem direkt an den Agent und liefert dessen Content.
+     * v2.4.0 bleibt wirksam: Das {@code resource_link}-Item der
+     * Agent-Antwort wird dem Client nicht mitgeschickt. Läuft auf einer
+     * frischen Servlet (frische Registry).
      */
     @Test
-    void resourcesReadAcceptsUriReferencedByResourceLink() throws Exception {
+    void resourcesReadHiddenUriWithoutHubRead() throws Exception {
         final String hubUri = "domino://mcp/guide/resource-hub";
         final String hiddenUri = "domino://mcp/skill/lotusscript";
         agentStub.setHandler((method, body) -> {
             String op = (body != null && body.get("op") != null) ? body.get("op").asText() : "";
             if ("reslist".equals(op)) {
+                // NUR die Hub-Resource ist gelistet; die hidden URI fehlt.
                 return AgentStub.Response.ok(
                         "{\"status\":\"ok\",\"resources\":["
                         + "{\"uri\":\"" + hubUri + "\","
                         + "\"name\":\"Resource-Hub\","
-                        + "\"description\":\"Index der ausgeblendeten Ressourcen\","
+                        + "\"description\":\"Index der Ressourcen\","
                         + "\"mimeType\":\"text/markdown\"}]}");
             }
             if ("resread".equals(op)) {
+                // Kein Hub-Read: nur die hidden URI liefert Content.
                 String uri = (body.get("uri") != null) ? body.get("uri").asText() : "";
-                if (hubUri.equals(uri)) {
-                    return AgentStub.Response.ok(
-                            "{\"status\":\"ok\",\"contents\":["
-                            + "{\"uri\":\"" + hubUri + "\","
-                            + "\"mimeType\":\"text/markdown\","
-                            + "\"text\":\"# Ausgeblendete Ressourcen\\n\"},"
-                            + "{\"type\":\"resource_link\",\"uri\":\"" + hiddenUri + "\","
-                            + "\"name\":\"LotusScript\",\"description\":\"Skill\","
-                            + "\"mimeType\":\"text/markdown\"}]}");
-                }
                 if (hiddenUri.equals(uri)) {
                     return AgentStub.Response.ok(
                             "{\"status\":\"ok\",\"contents\":["
                             + "{\"uri\":\"" + hiddenUri + "\","
                             + "\"mimeType\":\"text/markdown\","
-                            + "\"text\":\"geheimer content\"}]}");
+                            + "\"text\":\"geheimer content\"},"
+                            + "{\"type\":\"resource_link\",\"uri\":\"" + hubUri + "\","
+                            + "\"name\":\"Resource-Hub\",\"description\":\"Index\","
+                            + "\"mimeType\":\"text/markdown\"}]}");
                 }
                 return AgentStub.Response.ok(
                         "{\"status\":\"error\",\"code\":\"RESOURCE_NOT_FOUND\","
-                        + "\"message\":\"Ressource nicht gefunden\"}");
+                        + "\"message\":\"Resource not found: " + uri + "\"}");
             }
             return AgentStub.Response.ok(
                     "{\"status\":\"error\",\"code\":\"BAD_OP\",\"message\":\"unbekannte op\"}");
@@ -529,32 +525,62 @@ class DominoMcpServletTest {
         try {
             String url = startServletWithAgent();
 
-            // 1) Hub ist gelistet => Read erlaubt; resource_link wird dem
-            //    Client NICHT mitgeschickt (v2.4.0), das Text-Item (Index)
-            //    kommt an; der Unlock bleibt wirksam (Schritt 2).
-            Resp r1 = post(url, "{\"jsonrpc\":\"2.0\",\"method\":\"resources/read\","
-                    + "\"params\":{\"uri\":\"" + hubUri + "\"},\"id\":201}");
-            assertEquals(200, r1.status, r1.body);
-            JsonNode c1 = parse(r1).get("result").get("contents");
-            assertEquals(1, c1.size());
-            assertEquals(hubUri, c1.get(0).get("uri").asText());
-            assertEquals("text/markdown", c1.get(0).get("mimeType").asText());
-            assertFalse(c1.get(0).has("type"));
-
-            // 2) Ausgeblendete URI ist nicht gelistet, aber per Link referenziert => Read erlaubt.
-            Resp r2 = post(url, "{\"jsonrpc\":\"2.0\",\"method\":\"resources/read\","
+            // Hidden URI (nicht gelistet, kein Hub-Read) geht direkt an den
+            // Agent; der Text-Content kommt an, das resource_link-Item wird
+            // dem Client nicht mitgeschickt (v2.4.0-Filter).
+            Resp r = post(url, "{\"jsonrpc\":\"2.0\",\"method\":\"resources/read\","
                     + "\"params\":{\"uri\":\"" + hiddenUri + "\"},\"id\":202}");
-            assertEquals(200, r2.status, r2.body);
-            assertEquals("geheimer content",
-                    parse(r2).get("result").get("contents").get(0).get("text").asText());
+            assertEquals(200, r.status, r.body);
+            JsonNode contents = parse(r).get("result").get("contents");
+            assertEquals(1, contents.size());
+            assertEquals(hiddenUri, contents.get(0).get("uri").asText());
+            assertEquals("geheimer content", contents.get(0).get("text").asText());
+            assertFalse(contents.get(0).has("type"));
+            // Direkte Weiterleitung an den Agent, kein Gate-Short-Circuit:
+            assertEquals(hiddenUri, agentStub.lastBody.get("uri").asText());
+        } finally {
+            agentStub.setHandler(defaultAgent());
+        }
+    }
 
-            // 3) Beliebige URI (weder gelistet noch referenziert) bleibt abgewiesen.
-            Resp r3 = post(url, "{\"jsonrpc\":\"2.0\",\"method\":\"resources/read\","
-                    + "\"params\":{\"uri\":\"nope://keine\"},\"id\":203}");
-            assertEquals(200, r3.status);
-            JsonNode error = parse(r3).get("error");
-            assertEquals(-32602, error.get("code").asInt());
-            assertTrue(error.get("message").asText().contains("Unknown resource"));
+    /**
+     * Review-Focus 1: Fehlende/leere {@code params.uri} wird bereits vor
+     * dem Agent-Aufruf als Invalid-Params-Fehler abgelehnt — der Read-Pfad
+     * darf den Agent für die Resource NICHT anfragen (kein reslist, kein
+     * resread). Der Servlet-interne Fail-Open-Env-Refresh (op=env) ist
+     * unabhängig vom Read-Pfad und zählt nicht. Läuft auf der geteilten
+     * Servlet.
+     */
+    @Test
+    void resourcesReadMissingUriIsInvalidParams() throws Exception {
+        final List<String> agentOps = new ArrayList<String>();
+        agentStub.setHandler((method, body) -> {
+            agentOps.add((body != null && body.get("op") != null) ? body.get("op").asText() : "");
+            return AgentStub.Response.ok(
+                    "{\"status\":\"error\",\"code\":\"BAD_OP\",\"message\":\"unbekannte op\"}");
+        });
+        try {
+            // Body ohne params:
+            Resp r1 = post(mcpUrl, "{\"jsonrpc\":\"2.0\",\"method\":\"resources/read\",\"id\":108}");
+            assertEquals(200, r1.status);
+            JsonNode e1 = parse(r1).get("error");
+            assertEquals(-32602, e1.get("code").asInt());
+            assertEquals("Invalid params", e1.get("message").asText());
+
+            // Body mit leerer params.uri:
+            Resp r2 = post(mcpUrl, "{\"jsonrpc\":\"2.0\",\"method\":\"resources/read\","
+                    + "\"params\":{\"uri\":\"\"},\"id\":109}");
+            assertEquals(200, r2.status);
+            JsonNode e2 = parse(r2).get("error");
+            assertEquals(-32602, e2.get("code").asInt());
+            assertEquals("Field 'params.uri' (resource URI) is missing", e2.get("data").asText());
+
+            // Der Read-Pfad hat den Agent für die Resource nicht aufgerufen:
+            for (String op : agentOps) {
+                assertFalse("reslist".equals(op) || "resread".equals(op),
+                        "resources/read with missing uri must not call the agent for the"
+                                + " resource, but saw op=" + op);
+            }
         } finally {
             agentStub.setHandler(defaultAgent());
         }

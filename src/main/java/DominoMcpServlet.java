@@ -952,20 +952,6 @@ public class DominoMcpServlet extends HttpServlet {
         }
         final String uri = uriNode.asText().trim();
 
-        // Resource gegen die aus der Notes-DB geladene Liste validieren.
-        try {
-            resourceRegistry.getResources(client, agentBase,
-                    agentTimeoutMs, TOOLS_CACHE_TTL_MS);
-        } catch (IOException e) {
-            sendAgentError(resp, id, e);
-            return;
-        }
-        if (!resourceRegistry.hasUri(uri)) {
-            sendError(resp, ERR_INVALID_PARAMS, "Unknown resource",
-                    "Resource is not defined in the Notes DB: " + uri, id);
-            return;
-        }
-
         // Ressourcen-Read an den Agent weiterleiten.
         String agentJson;
         try {
