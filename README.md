@@ -43,7 +43,7 @@ Content-Type: application/json
 
 | Method | Behavior |
 |---|---|
-| `initialize` | Legacy handshake (2025-06-18); serverInfo `Domino` (configurable via `mcpServerName` init-param / vConfig `SERVER_NAME`) v`2.5.0` |
+| `initialize` | Legacy handshake (2025-06-18); serverInfo `Domino` (configurable via `mcpServerName` init-param / vConfig `SERVER_NAME`) v`2.5.1` |
 | `server/discover` | Modern (2026-07-28): supported versions, capabilities, server identity |
 | `tools/list` | Tool definitions from the agent (cached 60 s) |
 | `tools/call` | Forwarded to the agent; its JSON is returned as the MCP tool result |
@@ -156,7 +156,7 @@ WAR, not both).
 
 | Component | Version |
 |---|---|
-| Domino MCP Servlet (this repo) | 2.5.0 |
+| Domino MCP Servlet (this repo) | 2.5.1 |
 | Domino MCP Toolkit (OpenNTF) | see release |
 | MCP protocol versions | `2026-07-28` (Modern), `2025-06-18` (Legacy) |
 
