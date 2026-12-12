@@ -171,6 +171,25 @@ class DominoMcpServletTest {
         return s.getURI().resolve("/servlet/DominoMcpServlet").toString();
     }
 
+    /**
+     * Frisches Jetty mit Servlet + Agent-Stub, wobei der Agent-Timeout über
+     * den Init-Param gesetzt wird. Der Param muss vor {@code s.start()} am
+     * Holder stehen, weil die Servlet ihn in {@code init()} liest.
+     */
+    private static String startServletWithAgentAndTimeout(int timeoutMs) throws Exception {
+        Server s = new Server(0);
+        ServletContextHandler ctx = new ServletContextHandler();
+        ctx.setContextPath("/");
+        ServletHolder servletHolder = new ServletHolder(new DominoMcpServlet());
+        servletHolder.setInitParameter("mcpAgentTimeoutMs", String.valueOf(timeoutMs));
+        ctx.addServlet(servletHolder, "/servlet/DominoMcpServlet");
+        ctx.addServlet(new ServletHolder(agentStub), "/mcp_tools.nsf/McpGateway");
+        s.setHandler(ctx);
+        s.start();
+        SERVERS.add(s);
+        return s.getURI().resolve("/servlet/DominoMcpServlet").toString();
+    }
+
     static class Resp {
         int status;
         String body;
@@ -405,6 +424,85 @@ class DominoMcpServletTest {
         JsonNode error = parse(r).get("error");
         assertEquals(-32001, error.get("code").asInt());
         assertTrue(error.get("message").asText().contains("MCP_1003"));
+    }
+
+    @Test
+    void timeoutErrorCarriesRequestIdAndHint() throws Exception {
+        String url = startServletWithAgentAndTimeout(150);
+        // Erst den Tool-Cache fuellen: nur so erreicht der Fehler den callTool-Catch
+        // (der getTools-Catch im tools/call-Handler liefert sonst String-Daten).
+        Resp list = post(url, "{\"jsonrpc\":\"2.0\",\"method\":\"tools/list\",\"id\":1}");
+        assertEquals(200, list.status, list.body);
+        assertEquals(3, parse(list).get("result").get("tools").size());
+
+        agentStub.setHandler((method, body) -> {
+            Thread.sleep(1000);
+            return AgentStub.Response.ok("{\"status\":\"ok\",\"tools\":[]}");
+        });
+        try {
+            long started = System.currentTimeMillis();
+            Resp r = post(url, "{\"jsonrpc\":\"2.0\",\"method\":\"tools/call\","
+                    + "\"params\":{\"name\":\"@View\"},\"id\":2}");
+            JsonNode error = parse(r).get("error");
+            assertEquals(-32001, error.get("code").asInt());
+            assertTrue(error.get("message").asText().contains("MCP_1003"));
+            JsonNode data = error.get("data");
+            assertTrue(data.isObject(), "expected object error data, got: " + data);
+            String requestId = data.get("request_id").asText();
+            assertFalse(requestId.isEmpty());
+            assertTrue(requestId.matches("[0-9a-f-]{36}"),
+                    "request_id must be a UUID: " + requestId);
+            String hint = data.get("hint").asText();
+            assertTrue(hint.contains("call_status"), "hint must name the call_status tool: " + hint);
+            assertTrue(hint.contains("still be running"), "hint must describe the timeout case: " + hint);
+            assertTrue(System.currentTimeMillis() - started >= 100,
+                    "the 150 ms agent timeout must actually elapse");
+        } finally {
+            agentStub.setHandler(defaultAgent());
+        }
+    }
+
+    @Test
+    void unreachableErrorCarriesRequestId() throws Exception {
+        String url = startServletWithAgentAndTimeout(150);
+        // Cache wie oben vorfuellen, damit nicht der getTools-Catch zustaendig ist.
+        Resp list = post(url, "{\"jsonrpc\":\"2.0\",\"method\":\"tools/list\",\"id\":3}");
+        assertEquals(200, list.status, list.body);
+        assertEquals(3, parse(list).get("result").get("tools").size());
+
+        agentStub.setHandler((method, body) -> new AgentStub.Response(500, "boom"));
+        try {
+            Resp r = post(url, "{\"jsonrpc\":\"2.0\",\"method\":\"tools/call\","
+                    + "\"params\":{\"name\":\"@View\"},\"id\":4}");
+            JsonNode error = parse(r).get("error");
+            assertEquals(-32001, error.get("code").asInt());
+            assertTrue(error.get("message").asText().contains("MCP_1003"));
+            JsonNode data = error.get("data");
+            assertTrue(data.isObject(), "expected object error data, got: " + data);
+            String requestId = data.get("request_id").asText();
+            assertFalse(requestId.isEmpty());
+            assertTrue(requestId.matches("[0-9a-f-]{36}"),
+                    "request_id must be a UUID: " + requestId);
+            String hint = data.get("hint").asText();
+            assertTrue(hint.contains("call_status"), "hint must name the call_status tool: " + hint);
+            assertTrue(hint.contains("never started"), "hint must describe the unreachable case: " + hint);
+        } finally {
+            agentStub.setHandler(defaultAgent());
+        }
+    }
+
+    @Test
+    void listOpsMcp1003KeinRequestId() throws Exception {
+        // Regression: tools/list bei downem Agent behält die alte String-Datenform.
+        String url = startServletOnly();
+        Resp r = post(url, "{\"jsonrpc\":\"2.0\",\"method\":\"tools/list\",\"id\":9}");
+        JsonNode error = parse(r).get("error");
+        assertEquals(-32001, error.get("code").asInt());
+        assertTrue(error.get("message").asText().contains("MCP_1003"));
+        JsonNode data = error.get("data");
+        assertTrue(data.isTextual(), "tools/list must keep textual error data");
+        assertFalse(data.has("request_id"));
+        assertFalse(data.has("hint"));
     }
 
     @Test

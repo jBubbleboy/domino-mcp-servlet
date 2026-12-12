@@ -238,6 +238,10 @@ public class DominoMcpServlet extends HttpServlet {
     static final int ERR_HEADER_MISMATCH = -32020; // MCP 2026-07-28: HeaderMismatch
     static final int ERR_UNSUPPORTED_PROTOCOL_VERSION = -32022; // MCP 2026-07-28
 
+    /** Hinweise für MCP_1003-Fehler im tools/call-Pfad (mit request_id). */
+    static final String HINT_TIMEOUT = "The agent call timed out — the action may still be running on the server. Do NOT re-issue this call blindly; check its status and result with the 'call_status' tool (params: {\"request_id\":\"<the request_id below>\"}).";
+    static final String HINT_UNREACHABLE = "The Notes agent could not be reached — the action may have started or never started. Check with the 'call_status' tool (status 'never_started' = it did not run; otherwise poll until 'ok'/'error').";
+
     private final ToolRegistry toolRegistry = new ToolRegistry();
     private final ResourceRegistry resourceRegistry = new ResourceRegistry();
     private final PromptRegistry promptRegistry = new PromptRegistry();
@@ -787,7 +791,7 @@ public class DominoMcpServlet extends HttpServlet {
             // Agent nicht erreichbar: alten Cache liefern, falls vorhanden.
             tools = toolRegistry.getCached();
             if (tools.isEmpty()) {
-                sendAgentError(resp, id, e);
+                sendAgentError(resp, id, e, null);
                 return;
             }
         }
@@ -850,7 +854,7 @@ public class DominoMcpServlet extends HttpServlet {
         try {
             known = toolRegistry.getTools(client, agentBase, agentTimeoutMs, TOOLS_CACHE_TTL_MS);
         } catch (IOException e) {
-            sendAgentError(resp, id, e);
+            sendAgentError(resp, id, e, null);
             return;
         }
         boolean knownTool = false;
@@ -866,12 +870,15 @@ public class DominoMcpServlet extends HttpServlet {
             return;
         }
 
-        // Tool-Call an den Agent weiterleiten.
+        // Tool-Call an den Agent weiterleiten. Die UUID geht an den Agent
+        // (request_id im Body) und in den MCP_1003-Fehler, damit der Client
+        // den Status des Calls mit dem call_status-Tool prüfen kann.
+        String requestId = java.util.UUID.randomUUID().toString();
         String agentJson;
         try {
-            agentJson = client.callTool(agentBase, agentTimeoutMs, toolName, arguments, null);
+            agentJson = client.callTool(agentBase, agentTimeoutMs, toolName, arguments, requestId);
         } catch (IOException e) {
-            sendAgentError(resp, id, e);
+            sendAgentError(resp, id, e, requestId);
             return;
         }
 
@@ -921,7 +928,7 @@ public class DominoMcpServlet extends HttpServlet {
             // Agent nicht erreichbar: alten Cache liefern, falls vorhanden.
             resources = resourceRegistry.getCached();
             if (resources == null) {
-                sendAgentError(resp, id, e);
+                sendAgentError(resp, id, e, null);
                 return;
             }
         }
@@ -957,7 +964,7 @@ public class DominoMcpServlet extends HttpServlet {
             resourceRegistry.getResources(client, agentBase,
                     agentTimeoutMs, TOOLS_CACHE_TTL_MS);
         } catch (IOException e) {
-            sendAgentError(resp, id, e);
+            sendAgentError(resp, id, e, null);
             return;
         }
         if (!resourceRegistry.hasUri(uri)) {
@@ -971,7 +978,7 @@ public class DominoMcpServlet extends HttpServlet {
         try {
             agentJson = client.readResource(agentBase, agentTimeoutMs, uri);
         } catch (IOException e) {
-            sendAgentError(resp, id, e);
+            sendAgentError(resp, id, e, null);
             return;
         }
         JsonNode parsed = parseAgentJson(resp, id, agentJson);
@@ -1036,7 +1043,7 @@ public class DominoMcpServlet extends HttpServlet {
             // Agent nicht erreichbar: alten Cache liefern, falls vorhanden.
             prompts = promptRegistry.getCached();
             if (prompts == null) {
-                sendAgentError(resp, id, e);
+                sendAgentError(resp, id, e, null);
                 return;
             }
         }
@@ -1080,7 +1087,7 @@ public class DominoMcpServlet extends HttpServlet {
             promptRegistry.getPrompts(client, agentBase,
                     agentTimeoutMs, TOOLS_CACHE_TTL_MS);
         } catch (IOException e) {
-            sendAgentError(resp, id, e);
+            sendAgentError(resp, id, e, null);
             return;
         }
         if (!promptRegistry.hasName(name)) {
@@ -1094,7 +1101,7 @@ public class DominoMcpServlet extends HttpServlet {
         try {
             agentJson = client.getPrompt(agentBase, agentTimeoutMs, name, arguments);
         } catch (IOException e) {
-            sendAgentError(resp, id, e);
+            sendAgentError(resp, id, e, null);
             return;
         }
         JsonNode parsed = parseAgentJson(resp, id, agentJson);
@@ -1244,7 +1251,8 @@ public class DominoMcpServlet extends HttpServlet {
      * werden als {@code MCP_1004} ({@code -32003}) gemeldet; alles andere
      * bleibt {@code MCP_1003} ({@code -32001}).
      */
-    private void sendAgentError(HttpServletResponse resp, JsonNode id, IOException e) throws IOException {
+    private void sendAgentError(HttpServletResponse resp, JsonNode id, IOException e,
+                                String requestId) throws IOException {
         if (e instanceof NotesAgentException) {
             int status = ((NotesAgentException) e).getHttpStatus();
             if (status == 401) {
@@ -1264,8 +1272,31 @@ public class DominoMcpServlet extends HttpServlet {
                 return;
             }
         }
-        sendError(resp, ERR_AGENT_UNREACHABLE, "MCP_1003: Notes agent unreachable",
-                String.valueOf(e.getMessage()), id);
+        if (requestId == null) {
+            // List-/Read-/Prompt-Pfade: Datenformat unverändert (String).
+            sendError(resp, ERR_AGENT_UNREACHABLE, "MCP_1003: Notes agent unreachable",
+                    String.valueOf(e.getMessage()), id);
+            return;
+        }
+        ObjectNode data = mapper.createObjectNode();
+        data.put("request_id", requestId);
+        data.put("hint", isTimeout(e) ? HINT_TIMEOUT : HINT_UNREACHABLE);
+        sendErrorData(resp, ERR_AGENT_UNREACHABLE, "MCP_1003: Notes agent unreachable",
+                data, id, HttpServletResponse.SC_OK);
+    }
+
+    /** Timeout, wenn die Ausnahme selbst oder eine Ursache ein SocketTimeout ist. */
+    private static boolean isTimeout(IOException e) {
+        for (Throwable t = e; t != null; t = t.getCause()) {
+            if (t instanceof java.net.SocketTimeoutException) {
+                return true;
+            }
+        }
+        // NotesAgentClient verpackt Lese-/Verbindungs-Timeouts ohne 'cause'
+        // in einer NotesAgentException (Nachricht "Timeout after ...").
+        return e instanceof NotesAgentException
+                && e.getMessage() != null
+                && e.getMessage().startsWith("Timeout after ");
     }
 
     private void writeJson(HttpServletResponse resp, JsonNode node) throws IOException {
