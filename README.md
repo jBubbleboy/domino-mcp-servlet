@@ -47,7 +47,7 @@ Content-Type: application/json
 | `server/discover` | Modern (2026-07-28): supported versions, capabilities, server identity |
 | `tools/list` | Tool definitions from the agent (cached 60 s) |
 | `tools/call` | Forwarded to the agent; its JSON is returned as the MCP tool result |
-| `resources/list` / `resources/read` | Forwarded to the agent (cached 60 s); URIs referenced as `resource_link` in a read result are accepted for `resources/read` for the cache TTL (v2.3.0). The `resource_link` items themselves are filtered out of the client response before forwarding (v2.4.0) — strict MCP clients (e.g. opencode) reject `resources/read` responses containing `resource_link` items; the unlock is applied before the filter and stays effective |
+| `resources/list` / `resources/read` | Forwarded to the agent (cached 60 s); `resources/read` accepts any syntactically valid URI and forwards it directly to the agent (v2.5.0) — no whitelist; `hidden`/`disable` only filter `resources/list` (agent side); an unknown URI surfaces as the agent's `RESOURCE_NOT_FOUND` → `-32602`. The `resource_link` items themselves are filtered out of the client response before forwarding (v2.4.0) — strict MCP clients (e.g. opencode) reject `resources/read` responses containing `resource_link` items |
 | `prompts/list` / `prompts/get` | Forwarded to the agent (cached 60 s) |
 | `notifications/*` | Acknowledged with 202, no body |
 
@@ -156,7 +156,7 @@ WAR, not both).
 
 | Component | Version |
 |---|---|
-| Domino MCP Servlet (this repo) | 2.4.1 |
+| Domino MCP Servlet (this repo) | 2.5.0 |
 | Domino MCP Toolkit (OpenNTF) | see release |
 | MCP protocol versions | `2026-07-28` (Modern), `2025-06-18` (Legacy) |
 

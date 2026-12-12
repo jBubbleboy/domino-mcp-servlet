@@ -105,24 +105,20 @@ import java.util.Map;
  * vom Agent mit HTTP 401/403 beantwortet (z. B. ACL von {@code mcp_tools.nsf}),
  * meldet die Servlet den JSON-RPC-Error {@code MCP_1004} ({@code -32003}).</p>
  *
- * <p><b>Resource-Links (v2.3.0):</b> Ressourcen, die in
- * {@code resources/list} ausgeblendet sind (Agent-Feld {@code hidden}),
- * bleiben über die Hub-Resource erreichbar: Die Hub-Antwort trägt
- * {@code resource_link}-Content-Items (MCP 2025-06-18 {@code ResourceLink}),
- * deren URIs die Servlet — nur für die Dauer der Cache-TTL — für
- * {@code resources/read} freischaltet. Beliebige nicht
- * gelistete und nicht referenzierte URIs bleiben mit {@code -32602}
- * abgewiesen.</p>
+ * <p><b>Read ohne Whitelist (v2.5.0):</b> {@code resources/read} validiert
+ * die URI nicht mehr gegen die Ressourcen-Liste: Jede syntaktisch gültige
+ * URI wird direkt an den Agent weitergeleitet. {@code hidden} blendet
+ * Ressourcen nur aus {@code resources/list} aus; ein unbekanntes
+ * {@code RESOURCE_NOT_FOUND} des Agents wird als {@code -32602}
+ * ({@code Agent error}) gemeldet.</p>
  *
  * <p><b>Resource-Link-Filter (v2.4.0):</b> Die {@code resource_link}-Items
  * selbst werden aus der Client-Antwort ({@code contents}) <b>vor der
- * Weiterreichung entfernt</b>; der Whitelist-Unlock (v2.3.0) erfolgt
- * davor und bleibt unverändert. Begründung: MCP-Clients mit strenger
+ * Weiterreichung entfernt</b>. Begründung: MCP-Clients mit strenger
  * Schema-Prüfung der {@code resources/read}-Antwort (z. B. opencode)
  * lehnen die gesamte Antwort ab, wenn {@code resource_link}-Items
  * enthalten sind (Zod: {@code invalid_union} auf {@code contents}).
- * Der Client erhält somit ein reines Text-Item (Markdown-Index), die
- * referenzierten URIs sind wie bisher für die Cache-TTL lesbar.</p>
+ * Der Client erhält somit ein reines Text-Item (Markdown-Index).</p>
  *
  * <p><b>IPv6-Hosts (v2.4.1):</b> Bei Zugriffen über eine rohe IPv6-Adresse
  * (Host-Header ohne Brackets) wurde die Agent-URL ohne {@code [ ]} um den
@@ -148,13 +144,8 @@ import java.util.Map;
  *       (geliefert vom Agent, in der Servlet mit TTL gecacht)</li>
  *   <li>{@code resources/read} — Resource-URI wird an den Agent weitergeleitet;
  *       dessen JSON-Antwort ({@code contents}) wird als MCP-Result zurückgegeben.
- *       Die Whitelist gilt zusätzlich für URIs, die in der Cache-TTL
- *       ({@code TOOLS_CACHE_TTL_MS}, Default 60 s) als
- *       {@code resource_link}-Content-Item in einer
- *       {@code resources/read}-Antwort referenziert wurden
- *       (v2.3.0, Hub-Ressourcen mit ausgeblendeten Ressourcen). Die
-       {@code resource_link}-Items selbst werden dem Client nicht
-       mitgeschickt (v2.4.0, Filter vor der Weiterreichung).</li>
+ *       Die {@code resource_link}-Items selbst werden dem Client nicht
+ *       mitgeschickt (v2.4.0, Filter vor der Weiterreichung).</li>
  *   <li>{@code prompts/list} — Prompt-Liste, dynamisch aus der Notes-DB
  *       (geliefert vom Agent, in der Servlet mit TTL gecacht)</li>
  *   <li>{@code prompts/get} — Prompt-Name + Argumente werden an den Agent
@@ -213,7 +204,7 @@ public class DominoMcpServlet extends HttpServlet {
      *  Init-Parameter {@code mcpServerName} und - mit höherer Präzedenz - über
      *  das vConfig-Feld SERVER_NAME per op=env, s. refreshEnvConfig. */
     static final String SERVER_NAME_DEFAULT = "Domino";
-    static final String SERVER_VERSION = "2.4.1";
+    static final String SERVER_VERSION = "2.5.0";
     static final String DEFAULT_PROTOCOL_VERSION = "2025-06-18";
 
     /** Modern-Ära (MCP 2026-07-28, stateless) — unterstützte Modern-Versionen. */
