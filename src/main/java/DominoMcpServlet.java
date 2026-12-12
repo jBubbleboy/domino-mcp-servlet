@@ -869,7 +869,7 @@ public class DominoMcpServlet extends HttpServlet {
         // Tool-Call an den Agent weiterleiten.
         String agentJson;
         try {
-            agentJson = client.callTool(agentBase, agentTimeoutMs, toolName, arguments);
+            agentJson = client.callTool(agentBase, agentTimeoutMs, toolName, arguments, null);
         } catch (IOException e) {
             sendAgentError(resp, id, e);
             return;

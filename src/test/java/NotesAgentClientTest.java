@@ -1,12 +1,16 @@
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
+import java.io.File;
 import java.net.ServerSocket;
+import java.nio.file.Files;
 import java.util.HashMap;
 import java.util.Map;
+import java.util.concurrent.atomic.AtomicReference;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -54,7 +58,7 @@ class NotesAgentClientTest {
         args.put("viewName", "(All Documents)");
         args.put("count", 25);
 
-        String result = client.callTool(stubServer.agentBaseUrl(), 5000, "@View", args);
+        String result = client.callTool(stubServer.agentBaseUrl(), 5000, "@View", args, null);
 
         assertEquals(body, result);
         assertEquals("call", stubServer.stub().lastBody.get("op").asText());
@@ -69,7 +73,7 @@ class NotesAgentClientTest {
         stubServer.stub().setHandler(
                 (method, b) -> AgentStub.Response.ok("{\"status\":\"ok\"}"));
 
-        client.callTool(stubServer.agentBaseUrl(), 5000, "@NoArgs", null);
+        client.callTool(stubServer.agentBaseUrl(), 5000, "@NoArgs", null, null);
 
         JsonNode params = stubServer.stub().lastBody.get("params");
         assertTrue(params.isObject(), "params must be a JSON object");
@@ -89,7 +93,7 @@ class NotesAgentClientTest {
         Map<String, Object> args = new HashMap<String, Object>();
         args.put("task", "äöüß");
 
-        client.callTool(stubServer.agentBaseUrl(), 5000, "@Write", args);
+        client.callTool(stubServer.agentBaseUrl(), 5000, "@Write", args, null);
 
         String raw = stubServer.stub().lastRawBody;
         // 1) Der Body muss rein-ASCII sein (kein Zeichen > 0x7F), sonst dekodiert
@@ -169,7 +173,7 @@ class NotesAgentClientTest {
         stubServer.stub().setHandler(
                 (method, b) -> AgentStub.Response.ok("{\"status\":\"ok\"}"));
 
-        client.callTool(stubServer.agentBaseUrl(), 5000, "@NoArgs", null);
+        client.callTool(stubServer.agentBaseUrl(), 5000, "@NoArgs", null, null);
 
         assertEquals(null, stubServer.stub().lastAuthorization,
                 "Without a set header, no Authorization header may be sent");
@@ -185,7 +189,7 @@ class NotesAgentClientTest {
         String base = stubServer.agentBaseUrl();
         authClient.fetchToolList(base, 5000);
         assertEquals(auth, stubServer.stub().lastAuthorization);
-        authClient.callTool(base, 5000, "@View", null);
+        authClient.callTool(base, 5000, "@View", null, null);
         assertEquals(auth, stubServer.stub().lastAuthorization);
         authClient.fetchResourceList(base, 5000);
         assertEquals(auth, stubServer.stub().lastAuthorization);
@@ -195,5 +199,66 @@ class NotesAgentClientTest {
         assertEquals(auth, stubServer.stub().lastAuthorization);
         authClient.getPrompt(base, 5000, "summarize", null);
         assertEquals(auth, stubServer.stub().lastAuthorization);
+    }
+
+    @Test
+    void callToolBodyContainsRequestId() throws Exception {
+        stubServer.stub().setHandler(
+                (method, b) -> AgentStub.Response.ok("{\"status\":\"ok\"}"));
+
+        Map<String, Object> args = new HashMap<String, Object>();
+        args.put("viewName", "(All Documents)");
+
+        client.callTool(stubServer.agentBaseUrl(), 5000, "list_agents", args, "req-fixed-0001");
+
+        assertEquals("req-fixed-0001", stubServer.stub().lastBody.get("request_id").asText());
+    }
+
+    @Test
+    void callToolNullRequestIdSchreibtKeinFeld() throws Exception {
+        stubServer.stub().setHandler(
+                (method, b) -> AgentStub.Response.ok("{\"status\":\"ok\"}"));
+
+        Map<String, Object> args = new HashMap<String, Object>();
+        client.callTool(stubServer.agentBaseUrl(), 5000, "list_agents", args, null);
+
+        assertEquals(null, stubServer.stub().lastBody.get("request_id"),
+                "null requestId => no request_id field in agent body");
+    }
+
+    @Test
+    void fileCallEnvelopeContainsRequestId() throws Exception {
+        File dir = Files.createTempDirectory("filecall-request-id").toFile();
+        final AtomicReference<JsonNode> envelope = new AtomicReference<JsonNode>();
+        stubServer.stub().setHandler((method, body) -> {
+            String op = body.get("op").asText();
+            if ("env".equals(op)) {
+                ObjectNode env = MAPPER.createObjectNode();
+                env.put("fileCallDir", dir.getAbsolutePath() + File.separator);
+                env.put("maxFileCallBytes", 10_000_000L);
+                ObjectNode root = MAPPER.createObjectNode();
+                root.put("status", "ok");
+                root.set("env", env);
+                return AgentStub.Response.ok(MAPPER.writeValueAsString(root));
+            }
+            if ("filecall".equals(op)) {
+                envelope.set(body);
+            }
+            return AgentStub.Response.ok("{\"status\":\"ok\"}");
+        });
+
+        // Argument über MAX_AGENT_BODY_INLINE (32 000 B) => Datei-Handover.
+        StringBuilder sb = new StringBuilder(40_000);
+        for (int i = 0; i < 40_000; i++) {
+            sb.append('A');
+        }
+        Map<String, Object> args = new HashMap<String, Object>();
+        args.put("in_content", sb.toString());
+
+        FileCallEnv.invalidate();
+        client.callTool(stubServer.agentBaseUrl(), 5000, "@Big", args, "req-file-0002");
+
+        assertEquals("filecall", envelope.get().get("op").asText());
+        assertEquals("req-file-0002", envelope.get().get("request_id").asText());
     }
 }

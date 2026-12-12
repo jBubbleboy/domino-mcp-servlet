@@ -165,7 +165,7 @@ class FileCallHandoverTest {
         });
 
         Map<String, Object> args = bigArgs(100_000);
-        String result = client.callTool(stubServer.agentBaseUrl(), 5000, "@Big", args);
+        String result = client.callTool(stubServer.agentBaseUrl(), 5000, "@Big", args, null);
 
         // Agent-Antwort (aus dem Stub) kommt zurück.
         assertEquals(payloadMarker, MAPPER.readTree(result).get("marker").asText());
@@ -220,8 +220,8 @@ class FileCallHandoverTest {
             return AgentStub.Response.ok("{\"status\":\"error\",\"code\":\"UNEXPECTED_OP\"}");
         });
 
-        client.callTool(stubServer.agentBaseUrl(), 5000, "@Big", bigArgs(40_000));
-        client.callTool(stubServer.agentBaseUrl(), 5000, "@Big", bigArgs(40_000));
+        client.callTool(stubServer.agentBaseUrl(), 5000, "@Big", bigArgs(40_000), null);
+        client.callTool(stubServer.agentBaseUrl(), 5000, "@Big", bigArgs(40_000), null);
 
         assertEquals(1, envQueries.get(), "Zweiter Handover nutzt den Env-Cache (60 s TTL)");
         assertEquals(0, dir.listFiles().length, "Beide Handover-Dateien gelöscht");
@@ -241,7 +241,7 @@ class FileCallHandoverTest {
 
         client.fetchToolList(stubServer.agentBaseUrl(), 5000);
         client.callTool(stubServer.agentBaseUrl(), 5000, "@View",
-                new HashMap<String, Object>());
+                new HashMap<String, Object>(), null);
 
         assertEquals("call", stubServer.stub().lastBody.get("op").asText());
         assertEquals(0, envQueries.get(), "Inline-Pfad fragt kein Env ab");
@@ -256,7 +256,7 @@ class FileCallHandoverTest {
         // 40 KB > MAX_AGENT_BODY_INLINE (32 000) → Handover-Pfad, dort greift
         // die Env-Limit-Prüfung (5 000 B) vor dem Datei-Schreibzugriff.
         NotesAgentException e = assertThrows(NotesAgentException.class,
-                () -> client.callTool(stubServer.agentBaseUrl(), 5000, "@Big", bigArgs(40_000)));
+                () -> client.callTool(stubServer.agentBaseUrl(), 5000, "@Big", bigArgs(40_000), null));
         assertEquals(413, e.getHttpStatus());
         assertTrue(e.getMessage().contains("exceeds agent filecall limit"));
         assertEquals(0, dir.listFiles().length, "Keine Datei bei Limit-Verstoß (Check vor Schreibzugriff)");
@@ -270,7 +270,7 @@ class FileCallHandoverTest {
                         "{\"status\":\"error\",\"code\":\"BAD_OP\",\"message\":\"unbekannte op\"}"));
 
         NotesAgentException e = assertThrows(NotesAgentException.class,
-                () -> client.callTool(stubServer.agentBaseUrl(), 5000, "@Big", bigArgs(40_000)));
+                () -> client.callTool(stubServer.agentBaseUrl(), 5000, "@Big", bigArgs(40_000), null));
         assertEquals(0, e.getHttpStatus());
         assertTrue(e.getMessage().contains("FileCall env query failed"));
     }

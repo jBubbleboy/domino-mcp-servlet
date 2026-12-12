@@ -133,7 +133,7 @@ public class NotesAgentClient {
     public String fetchToolList(String agentBaseUrl, int timeoutMs) throws IOException {
         ObjectNode body = MAPPER.createObjectNode();
         body.put("op", OP_LIST);
-        return doPost(agentBaseUrl, timeoutMs, body);
+        return doPost(agentBaseUrl, timeoutMs, body, null);
     }
 
     /**
@@ -143,13 +143,18 @@ public class NotesAgentClient {
      * @param timeoutMs    Connect- und Read-Timeout in Millisekunden
      * @param toolName     Name des Tools (aus der Notes-DB)
      * @param arguments    Argumente als JSON-Objekt (null/leer = leeres Objekt)
+     * @param requestId    Korrelations-ID (UUID) für den Agent-Body;
+     *                     null/leer = kein {@code request_id}-Feld
      * @return roher JSON-Body des Agents
      * @throws IOException Agent nicht erreichbar, Timeout oder HTTP-Fehler
      */
     public String callTool(String agentBaseUrl, int timeoutMs, String toolName,
-                           Map<String, Object> arguments) throws IOException {
+                           Map<String, Object> arguments, String requestId) throws IOException {
         ObjectNode body = MAPPER.createObjectNode();
         body.put("op", OP_CALL);
+        if (requestId != null && !requestId.isEmpty()) {
+            body.put("request_id", requestId);
+        }
         body.put("tool", toolName);
         ObjectNode params = body.putObject("params");
         if (arguments != null) {
@@ -157,7 +162,7 @@ public class NotesAgentClient {
                 params.set(e.getKey(), MAPPER.valueToTree(e.getValue()));
             }
         }
-        return doPost(agentBaseUrl, timeoutMs, body);
+        return doPost(agentBaseUrl, timeoutMs, body, requestId);
     }
 
     /**
@@ -172,7 +177,7 @@ public class NotesAgentClient {
     public String fetchResourceList(String agentBaseUrl, int timeoutMs) throws IOException {
         ObjectNode body = MAPPER.createObjectNode();
         body.put("op", OP_RES_LIST);
-        return doPost(agentBaseUrl, timeoutMs, body);
+        return doPost(agentBaseUrl, timeoutMs, body, null);
     }
 
     /**
@@ -189,7 +194,7 @@ public class NotesAgentClient {
         ObjectNode body = MAPPER.createObjectNode();
         body.put("op", OP_RES_READ);
         body.put("uri", uri);
-        return doPost(agentBaseUrl, timeoutMs, body);
+        return doPost(agentBaseUrl, timeoutMs, body, null);
     }
 
     /**
@@ -204,7 +209,7 @@ public class NotesAgentClient {
     public String fetchPromptList(String agentBaseUrl, int timeoutMs) throws IOException {
         ObjectNode body = MAPPER.createObjectNode();
         body.put("op", OP_PROMPT_LIST);
-        return doPost(agentBaseUrl, timeoutMs, body);
+        return doPost(agentBaseUrl, timeoutMs, body, null);
     }
 
     /**
@@ -229,7 +234,7 @@ public class NotesAgentClient {
                 args.set(e.getKey(), MAPPER.valueToTree(e.getValue()));
             }
         }
-        return doPost(agentBaseUrl, timeoutMs, body);
+        return doPost(agentBaseUrl, timeoutMs, body, null);
     }
 
     /**
@@ -246,10 +251,11 @@ public class NotesAgentClient {
     public String fetchEnv(String agentBaseUrl, int timeoutMs) throws IOException {
         ObjectNode body = MAPPER.createObjectNode();
         body.put("op", OP_ENV);
-        return doPost(agentBaseUrl, timeoutMs, body);
+        return doPost(agentBaseUrl, timeoutMs, body, null);
     }
 
-    private String doPost(String agentBaseUrl, int timeoutMs, ObjectNode body) throws IOException {
+    private String doPost(String agentBaseUrl, int timeoutMs, ObjectNode body, String requestId)
+            throws IOException {
         byte[] payloadBytes;
         try {
             payloadBytes = MAPPER.writeValueAsBytes(body);
@@ -261,7 +267,7 @@ public class NotesAgentClient {
             // Datei-Handover: der rohe Body wäre in Request_Content korrupt
             // (Domino-64-KB-HTTP-Task-Buffer); stattdessen wandert er in eine
             // temporäre Datei und der Agent holt ihn per op=filecall.
-            return doPostFileCall(agentBaseUrl, timeoutMs, payloadBytes);
+            return doPostFileCall(agentBaseUrl, timeoutMs, payloadBytes, requestId);
         }
         return doPostInline(agentBaseUrl + "?open", timeoutMs,
                 new String(payloadBytes, StandardCharsets.UTF_8));
@@ -281,8 +287,8 @@ public class NotesAgentClient {
      *                     (NotesAgentException 413 = Payload über Agent-Limit,
      *                     500 = Datei-Verzeichnis/Datei nicht beschreibbar)
      */
-    private String doPostFileCall(String agentBaseUrl, int timeoutMs, byte[] payloadBytes)
-            throws IOException {
+    private String doPostFileCall(String agentBaseUrl, int timeoutMs, byte[] payloadBytes,
+                                  String requestId) throws IOException {
         FileCallEnv.Env env;
         try {
             env = FileCallEnv.get(this, agentBaseUrl, timeoutMs, 60_000L);
@@ -314,6 +320,9 @@ public class NotesAgentClient {
         }
         ObjectNode envelope = MAPPER.createObjectNode();
         envelope.put("op", OP_FILECALL);
+        if (requestId != null && !requestId.isEmpty()) {
+            envelope.put("request_id", requestId);
+        }
         envelope.put("file", file.getName());
         // Absoluter Datei-Pfad: der Agent bevorzugt ihn (fileCallDir-Praefix-
         // Check als Traversing-Schutz). "file" bleibt als Kompat-Field.
