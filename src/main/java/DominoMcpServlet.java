@@ -968,15 +968,11 @@ public class DominoMcpServlet extends HttpServlet {
             sendAgentLogicalError(resp, id, parsed);
             return;
         }
-        // v2.3.0: resource_link-Referenzen dieser Antwort entriegeln die
-        // verlinkten URIs für weitere resources/read (Whitelist-Erweiterung).
         JsonNode contents = parsed.get("contents");
-        resourceRegistry.addLinkedUris(contents, TOOLS_CACHE_TTL_MS);
 
         ObjectNode result = mapper.createObjectNode();
         // v2.4.0: resource_link-Items werden dem Client nicht mitgeschickt
-        // (strikte MCP-Clients lehnen solche Antworten ab); der Unlock
-        // erfolgt oben, vor dem Filter.
+        // (strikte MCP-Clients lehnen solche Antworten ab).
         result.set("contents", filterResourceLinks(contents));
         if (modern) {
             sendModernResult(resp, id, result, true);
